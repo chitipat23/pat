@@ -1,0 +1,105 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>PSKREMAP</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;padding:env(safe-area-inset-top) 0 80px;color:#f4f4f6;font-family:system-ui,sans-serif;background:#111 repeating-conic-gradient(#202126 0 25%,#0c0c0e 0 50%) 0 0/8px 8px}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px;border-bottom:3px solid #e10600;background:#000c}
+b.logo{font:italic 900 26px system-ui;letter-spacing:1px}
+button{background:#e10600;color:#fff;border:0;border-radius:4px;padding:12px 14px;font-size:16px}
+button.g{background:#393b42}
+section{display:none;padding:12px}section.on{display:block}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.c,table,.box{background:#050507e8;border:1px solid #464852}
+.c{padding:10px}.c span{color:#afb2bc;font-size:13px}.c div{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.big{grid-column:1/-1;text-align:center}.big div{font-size:76px}
+#bar{height:12px;background:#e10600;width:0}
+table{width:100%;border-collapse:collapse;font-size:13px;text-align:center}td,th{border:1px solid #333;padding:7px 2px}
+.box{padding:18px;margin:10px 0;text-align:center}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#000;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;padding:16px 0;font-size:14px}nav button.on{background:#e10600}
+p{color:#afb2bc;font-size:13px}
+</style></head><body>
+<header><b class="logo">PSKREMAP</b><span id="st">ยังไม่เชื่อมต่อ</span><button id="con">เชื่อมต่อ</button></header>
+<section class="on"><div class="grid"><div class="c big"><span>RPM</span><div data-k="rpm">N/A</div><p id="bar"></p></div></div><div class="grid" id="dash"></div></section>
+<section><table id="data"></table></section>
+<section><button id="rec">เริ่มบันทึก</button> <button class="g" id="mode">แสดง O2 (V)</button> <button class="g" id="csv">คัดลอก CSV</button> <button class="g" id="clr">ล้าง</button>
+<p>แถว = TPS %, คอลัมน์ = RPM ค่า AFR เป็นค่าประมาณจากเซนเซอร์ O2 เดิม ใช้ดูแนวโน้มหนา/บางเท่านั้น จูนจริงต้องใช้ wideband</p><div style="overflow-x:auto"><table id="log" style="min-width:560px;font-size:11px"></table></div></section>
+<section><button id="read">อ่านโค้ด</button> <button id="erase">ลบโค้ด</button> <button class="g" disabled>รีเซ็ต ECM</button>
+<div class="box" id="dtc">กดอ่านโค้ด</div><p>เปิดกุญแจ ดับเครื่อง ก่อนอ่านหรือลบ ปุ่มรีเซ็ต ECM ยังปิดไว้ เพราะยังไม่มีคำสั่งที่ยืนยันแล้ว</p></section>
+<section><div class="c big"><span>km/h</span><div id="spd">0</div></div><div class="box" id="drag">กดเตรียมจับเวลา</div><button id="arm">เตรียมจับเวลา</button>
+<table id="times"></table><p id="gps">GPS ของโทรศัพท์คลาดเคลื่อนได้ราว 0.5–1 วินาที ทดสอบในสนามหรือพื้นที่ปิดเท่านั้น และติดมือถือให้แน่น</p></section>
+<nav></nav>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const U='6e40000',T='-b5a3-f393-e0a9-e50e24dcca9e';
+['แดช','Data','Log','DTC','ความเร็ว'].forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;b.className=i?'':'on';
+b.onclick=()=>{$$('section').forEach((s,j)=>s.classList.toggle('on',i==j));$$('nav button').forEach(x=>x.classList.toggle('on',x==b))};$('nav').append(b)});
+const F={rpm:['RPM','',3],tps:['TPS','%',4],tpsv:['TPS','V',5],ect:['ความร้อน','°C',6],bat:['แบต','V',7],inj:['หัวฉีด','ms',8],ign:['องศาไฟ','°',9],o2:['O2','V',10]};
+$('#dash').innerHTML=['tps','ect','bat','inj','ign','o2'].map(k=>`<div class="c"><span>${F[k][0]} ${F[k][1]}</span><div data-k="${k}">N/A</div></div>`).join('');
+$('#data').innerHTML=Object.entries(F).map(([k,f])=>`<tr><th>${f[0]} ${f[1]}</th><td data-k="${k}">N/A</td></tr>`).join('');
+
+let rx,last=0;
+async function connect(){try{
+ const dev=await navigator.bluetooth.requestDevice({filters:[{services:[U+'1'+T]}]});
+ dev.addEventListener('gattserverdisconnected',()=>{$('#st').textContent='หลุดการเชื่อมต่อ'});
+ const s=await(await dev.gatt.connect()).getPrimaryService(U+'1'+T);
+ rx=await s.getCharacteristic(U+'2'+T);
+ const tx=await s.getCharacteristic(U+'3'+T);
+ tx.addEventListener('characteristicvaluechanged',e=>parse(new TextDecoder().decode(e.target.value)));
+ await tx.startNotifications();$('#st').textContent='เชื่อมแล้ว';
+}catch(e){$('#st').textContent=navigator.bluetooth?'เชื่อมไม่สำเร็จ':'เปิดด้วย Bluefy'}}
+$('#con').onclick=connect;
+function show(v){$$('[data-k]').forEach(el=>el.textContent=v?v[el.dataset.k]??'N/A':'N/A');$('#bar').style.width=v?.rpm?Math.min(v.rpm/100,100)+'%':0}
+function parse(t){const a=t.split(',');
+ if(a[0]=='C')return dtc(+a[1],+a[2],a.slice(3));
+ last=Date.now();const [,link,mv,av]=a.map(Number),v={};
+ for(const k in F)if(k=='o2'?av:mv)v[k]=a[F[k][2]+1];
+ $('#st').textContent=mv?'ECU LINK':link?'รอข้อมูล':'ไม่พบ ECU';show(v);
+ if(rec&&mv&&av&&+v.rpm>0)add(+v.rpm,+v.tps,+v.o2)}
+setInterval(()=>{if(Date.now()-last>1500)show()},500);
+
+const NAME={'1-1':'MAP Sensor แรงดันผิดปกติ','7-1':'ECT อุณหภูมิเครื่องผิดปกติ','8-1':'TPS ลิ้นเร่งผิดปกติ','9-1':'IAT อุณหภูมิไอดีผิดปกติ','12-1':'หัวฉีด วงจรขัดข้อง','21-1':'O2 Sensor ขัดข้อง'};
+function dtc(op,r,codes){const el=$('#dtc');
+ if(!r)return;
+ let m={1:'กำลังทำงาน…',3:'สื่อสารกับ ECU ไม่สำเร็จ',4:'ดับเครื่องก่อน',5:'ไม่ทราบรอบเครื่อง เปิดกุญแจแล้วรอ ECU LINK'}[r];
+ if(r==2)m=op==2?'ลบโค้ดแล้ว ไม่มีDTC':codes.length?codes.map(c=>c.replace('-','–')+'  '+(NAME[c]||'ไม่รู้จักโค้ด')).join('\n'):'ไม่มีDTC';
+ el.style.whiteSpace='pre-line';el.textContent=m}
+const cmd=c=>rx?rx.writeValue(new TextEncoder().encode(c)).catch(()=>$('#dtc').textContent='ส่งคำสั่งไม่สำเร็จ'):$('#dtc').textContent='เชื่อมบลูทูธก่อน';
+$('#read').onclick=()=>cmd('R');
+$('#erase').onclick=()=>{if(confirm('ลบโค้ดทั้งหมด?'))cmd('C')};
+
+const RPM=[0,1500,3000,4500,6000,7500,9000,10500,12000,13500,15000],TPS=[0,5,10,20,30,45,60,80,100];
+let log={},rec=false,o2mode=false;try{log=JSON.parse(localStorage.psk2||'{}')}catch(e){}
+const near=(a,x)=>a.reduce((p,c,i)=>Math.abs(c-x)<Math.abs(a[p]-x)?i:p,0);
+function afr(v){const P=[[.1,15.5],[.3,14.9],[.45,14.7],[.6,14.5],[.8,13.8],[.9,13]];
+ if(v<=.1)return 15.5;for(let i=1;i<P.length;i++)if(v<=P[i][0]){const[a,b]=P[i-1],[c,d]=P[i];return b+(d-b)*(v-a)/(c-a)}return 13}
+const cell=(t,r)=>{const c=log[t+'_'+r];return c?(o2mode?(c[0]/c[1]).toFixed(2):afr(c[0]/c[1]).toFixed(1)):''};
+const rows=()=>TPS.map((t,i)=>[t,i]).reverse();
+function draw(){$('#log').innerHTML=rows().map(([t,i])=>`<tr><th>${t}</th>`+RPM.map((_,j)=>`<td>${cell(i,j)}</td>`).join('')+'</tr>').join('')+'<tr><th>TPS/RPM</th>'+RPM.map(r=>`<th>${r}</th>`).join('')+'</tr>'}
+function add(r,t,v){const k=near(TPS,t)+'_'+near(RPM,r),c=log[k]||[0,0];log[k]=[c[0]+v,c[1]+1]}
+setInterval(()=>{if(rec){draw();try{localStorage.psk2=JSON.stringify(log)}catch(e){}}},500);
+$('#rec').onclick=e=>{rec=!rec;e.target.textContent=rec?'หยุดบันทึก':'เริ่มบันทึก'};
+$('#mode').onclick=e=>{o2mode=!o2mode;e.target.textContent=o2mode?'แสดง AFR':'แสดง O2 (V)';draw()};
+$('#clr').onclick=()=>{if(confirm('ล้างตาราง?')){log={};try{delete localStorage.psk2}catch(e){}draw()}};
+$('#csv').onclick=()=>navigator.clipboard.writeText([...rows().map(([t,i])=>t+','+RPM.map((_,j)=>cell(i,j))),'TPS/RPM,'+RPM].join('\n'));
+draw();
+
+const D=[201,401,1000];let state=0,prev,t0,dist,watch;
+const times=r=>$('#times').innerHTML=D.map((d,i)=>`<tr><th>${d} m</th><td>${r[i]||'-'}</td></tr>`).join('');times([]);
+let res=[];
+function fix(p){const c=p.coords,t=p.timestamp/1000,v=Math.max(c.speed||0,0);
+ $('#spd').textContent=Math.round(v*3.6);
+ const msg=s=>$('#drag').textContent=s;
+ if(state&&c.accuracy>20){msg('สัญญาณ GPS อ่อน');if(state==1)return}
+ if(state==1){if(v<.5){prev={t,v:0};msg('พร้อม ออกตัวได้')}else if(prev&&v>1){state=2;t0=prev.t;dist=v*(t-prev.t)/2;prev={t,v,first:true};msg('จับเวลา…')}else msg('หยุดรถให้นิ่ง')}
+ else if(state==2){const dt=t-prev.t;if(dt<=0)return;
+  if(dt>3){state=0;return msg('GPS ขาดช่วง กดเตรียมใหม่')}
+  if(prev.first&&v>prev.v){const s=Math.max(t0,prev.t-dt*prev.v/(v-prev.v));t0=s;dist=prev.v*(prev.t-s)/2}
+  const nd=dist+(v+prev.v)/2*dt;
+  D.forEach((d,i)=>{if(!res[i]&&nd>=d){const f=(d-dist)/(nd-dist);res[i]=(prev.t+f*dt-t0).toFixed(2)+' วิ / '+Math.round((prev.v+f*(v-prev.v))*3.6)+' km/h'}});
+  dist=nd;prev={t,v};times(res);msg(Math.round(dist)+' m');
+  if(res[2]||v<.5){state=0;msg('จบการจับเวลา')}}}
+function gps(){if(watch==null)watch=navigator.geolocation.watchPosition(fix,e=>$('#drag').textContent='ใช้ GPS ไม่ได้: '+e.message,{enableHighAccuracy:true,maximumAge:0})}
+$('#arm').onclick=()=>{gps();state=1;prev=null;res=[];times(res);$('#drag').textContent='รอ GPS…';navigator.wakeLock?.request('screen').catch(()=>{})};
+$$('nav button')[4].addEventListener('click',gps);
+</script></body></html>
